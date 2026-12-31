@@ -86,10 +86,11 @@ function num(s){
 function textoIng(i,f){
   const n=num(i.cant);
   const c=isFinite(n)?fmt(n*f):(i.cant||"");
-  return [c,i.unidad,i.nombre].filter(Boolean).join(" ");
+  if(isFinite(n)&&(!i.unidad||i.unidad==="unidad"))return c+" "+(pieza(i.nombre)?contar(i.nombre,n*f):i.nombre);
+  return [c,(i.unidad==="taza"||i.unidad==="vaso")&&n*f>1?i.unidad+"s":i.unidad,i.nombre].filter(Boolean).join(" ");
 }
 const ML={ml:1,l:1000,taza:240,vaso:200,cda:15,cdta:5},GR={g:1,kg:1000};
-const NOMBRE={g:"gramos",kg:"kilos",ml:"ml",l:"litros",taza:"tazas",vaso:"vasos",cda:"cucharadas",cdta:"cucharaditas"};
+const NOMBRE={unidad:"unidades",g:"gramos",kg:"kilos",ml:"ml",l:"litros",taza:"tazas",vaso:"vasos",cda:"cucharadas",cdta:"cucharaditas"};
 function densidad(nombre){
   const n=stem(nombre);
   const k=Object.keys(DENS).filter(k=>{const q=stem(k);return q[0]===n[0]&&q.every(w=>n.includes(w))}).sort((a,b)=>b.length-a.length)[0];
@@ -97,22 +98,41 @@ function densidad(nombre){
 }
 // Una fila de ingrediente con su selector de conversión (solo para ver, no cambia la receta)
 function filaIng(i,f,key){
-  const n=num(i.cant),u=i.unidad,d=densidad(i.nombre);
-  if(!isFinite(n)||!(u in ML||u in GR))return h("li",{},textoIng(i,f));
-  const ops=Object.keys(u in ML?ML:GR);
-  if(d)ops.push(...Object.keys(u in ML?GR:ML));
+  const n=num(i.cant),d=densidad(i.nombre),pz=pieza(i.nombre);
+  const u=pz&&!i.unidad?"unidad":i.unidad;
+  const porPieza=pz&&u==="unidad";
+  if(!isFinite(n)||!(u in ML||u in GR||porPieza))return h("li",{},textoIng(i,f));
+  const ops=porPieza?["unidad","g","kg"]:Object.keys(u in ML?ML:GR);
+  if(d&&!porPieza)ops.push(...Object.keys(u in ML?GR:ML));
+  if(pz&&u in GR)ops.push("unidad");
   const txt=h("span",{});
   const pintar=()=>{
     const a=st.ver[key];
     if(!a||a===u||!ops.includes(a)){txt.textContent=textoIng(i,f);return}
-    const ml=u in ML?n*f*ML[u]:n*f*GR[u]/d;
-    const v=a in ML?ml/ML[a]:(u in GR?n*f*GR[u]:ml*d)/GR[a];
+    const gramos=porPieza?n*f*pz:u in GR?n*f*GR[u]:n*f*ML[u]*d;
+    const v=a==="unidad"?gramos/pz:a in GR?gramos/GR[a]:(u in ML?n*f*ML[u]:gramos/d)/ML[a];
+    if(a==="unidad"){txt.textContent="≈ "+fmt(v)+" "+contar(i.nombre,v);return}
     const uno=v<=1,largo={taza:uno?"taza":"tazas",vaso:uno?"vaso":"vasos",cda:uno?"cucharada":"cucharadas",cdta:uno?"cucharadita":"cucharaditas"}[a]||a;
     txt.textContent="≈ "+[fmt(v),largo,"de",i.nombre].join(" ");
   };
   pintar();
   return h("li",{},txt," ",h("select",{class:"conv","aria-label":"Convertir "+i.nombre,value:ops.includes(st.ver[key])?st.ver[key]:u,
     onchange:e=>{st.ver[key]=e.target.value;pintar()}},ops.map(o=>h("option",{value:o},NOMBRE[o]))));
+}
+// gramos aproximados de una pieza mediana
+const PESO={"tomate":120,"tomate cherry":15,"huevo":50,"cebolla":150,"ajo":5,"aceituna":4,"papa":170,"zanahoria":80,"limón":100,"manzana":180,"plátano":120,"pimentón":160,"champiñón":18,"palta":200,"zapallo italiano":250,"pepino":250,"naranja":180};
+function pieza(nombre){
+  const n=stem(nombre);
+  const k=Object.keys(PESO).filter(k=>{const q=stem(k);return q[0]===n[0]&&q.every(w=>n.includes(w))}).sort((a,b)=>b.length-a.length)[0];
+  return k?PESO[k]:null;
+}
+// "1 tomate", "2 tomates", "3 limones"
+function contar(nombre,v){
+  const [p,...resto]=String(nombre).trim().split(" ");
+  let w=p;
+  if(v>1&&!/s$/i.test(p))w=/ón$/i.test(p)?p.slice(0,-2)+"ones":/[aeiouáéó]$/i.test(p)?p+"s":p+"es";
+  else if(v<=1&&/s$/i.test(p))w=/ones$/i.test(p)?p.slice(0,-4)+"ón":p.slice(0,-1);
+  return [w,...resto].join(" ");
 }
 const nueva=()=>({id:null,nombre:"",porciones:"4",minutos:"",etiquetas:"",ingredientes:[{cant:"",unidad:"",nombre:""}],pasos:"",notas:""});
 
@@ -285,7 +305,7 @@ async function pedirIdeas(mas){
       :" Usa principalmente estos ingredientes: "+tienes+". También hay sal, agua, pimienta y aceite. Puedes incluir como máximo 2 ingredientes que no estén en la lista y anótalos en \"falta\". Si algo de la lista es el nombre de un plato, propón recetas para prepararlo desde cero.")+
     (mas?" Ya sugeriste estas, propón otras distintas: "+st.sug.map(x=>x.nombre).join("; ")+".":"")+
     " Responde solo con JSON: {\"recetas\":[{\"nombre\":\"\",\"porciones\":2,\"minutos\":30,\"ingredientes\":[{\"cant\":\"1\",\"unidad\":\"taza\",\"nombre\":\"arroz\"}],\"pasos\":[\"\"],\"falta\":[\"\"]}]}."+
-    " Usa como unidad solo: "+UNITS.filter(Boolean).join(", ")+", o vacío.";
+    " Usa como unidad solo: "+UNITS.filter(Boolean).join(", ")+", o vacío. Lo que se cuenta por piezas (tomates, huevos, cebollas, aceitunas, dientes de ajo, etc.) va con unidad \"unidad\" y la cantidad de piezas; adapta la medida a cada ingrediente y preparación.";
   try{
     const d=await sample.json(prompt,{signal:ctl.signal,cache:false});
     const arr=Array.isArray(d&&d.recetas)?d.recetas:[];
