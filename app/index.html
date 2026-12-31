@@ -31,6 +31,9 @@ li::marker{color:#b38f00}
 .chip{display:inline-block;background:var(--soft);border-radius:99px;padding:2px 10px;font-size:13px;margin:2px 4px 2px 0}
 button.chip{min-height:36px;border:0;padding:4px 12px}
 select.conv{width:auto;padding:4px 8px;font-size:14px;color:var(--mut)}
+.camara{position:fixed;inset:0;z-index:10;background:#000;display:flex;flex-direction:column;padding:env(safe-area-inset-top) 0 env(safe-area-inset-bottom)}
+.camara video{flex:1;min-height:0;width:100%;object-fit:contain}
+.camara .row{justify-content:center;padding:16px}
 img.mini{display:block;max-width:100%;max-height:220px;border-radius:12px;margin:8px 0}
 ul,ol{padding-left:22px;margin:8px 0}li{margin:4px 0}
 .note{background:var(--soft);border-radius:10px;padding:10px 12px;margin:10px 0;font-size:14px}
@@ -305,8 +308,31 @@ function limpiar(r,key){
     falta:(Array.isArray(r.falta)?r.falta:[]).filter(Boolean).map(String)};
 }
 const REGLA_UNIDAD=" Usa como unidad solo: "+UNITS.filter(Boolean).join(", ")+", o vacío. Lo que se cuenta por piezas (tomates, huevos, cebollas, aceitunas, dientes de ajo, etc.) va con unidad \"unidad\" y la cantidad de piezas; adapta la medida a cada ingrediente y preparación.";
-async function reconocer(e){
+function reconocer(e){
   const file=e.target.files[0];e.target.value="";
+  analizar(file);
+}
+// Cámara dentro de la página: el selector de archivos del celular puede abrir la galería aunque se pida la cámara
+async function abrirCamara(){
+  let stream;
+  try{stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:"environment"},width:{ideal:1600}},audio:false});}
+  catch(_){fotoMsg="No se pudo abrir la cámara aquí. Si te pidió permiso, acéptalo y vuelve a tocar «Sacar foto». Si no, toma la foto con la cámara del celular y usa «Subir foto».";render();return}
+  const video=h("video",{autoplay:true,playsinline:true});
+  video.muted=true;video.srcObject=stream;
+  const cerrar=()=>{stream.getTracks().forEach(t=>t.stop());capa.remove();removeEventListener("pagehide",cerrar)};
+  const capa=h("div",{class:"camara",role:"dialog","aria-label":"Cámara"},video,
+    h("div",{class:"row"},
+      h("button",{onclick:cerrar},"Cancelar"),
+      h("button",{class:"pri",onclick:()=>{
+        if(!video.videoWidth)return;
+        const c=document.createElement("canvas");c.width=video.videoWidth;c.height=video.videoHeight;
+        c.getContext("2d").drawImage(video,0,0);cerrar();
+        c.toBlob(analizar,"image/jpeg",0.9);
+      }},"Capturar")));
+  addEventListener("pagehide",cerrar);
+  document.body.append(capa);
+}
+async function analizar(file){
   if(!file||ctl)return;
   if(miniatura)URL.revokeObjectURL(miniatura);
   miniatura=URL.createObjectURL(file);
@@ -327,15 +353,15 @@ async function reconocer(e){
   }
   ctl=null;render();
 }
-// Botón que abre la cámara o la galería
-function botonFoto(texto,camara){
-  const input=h("input",{type:"file",accept:"image/*",capture:camara?"environment":false,hidden:true,onchange:reconocer});
-  return [h("button",{class:camara?"pri":false,disabled:!!ctl,onclick:()=>input.click()},texto),input];
+function botonesFoto(){
+  const input=h("input",{type:"file",accept:"image/*",hidden:true,onchange:reconocer});
+  return [h("button",{class:"pri",disabled:!!ctl,onclick:abrirCamara},"Sacar foto"),
+    h("button",{disabled:!!ctl,onclick:()=>input.click()},"Subir foto"),input];
 }
 function vFoto(){
   if(!sample||!fotos)return null;
   return [h("h2",{},"Reconocer un plato"),
-    h("div",{class:"row"},botonFoto("Sacar foto",true),botonFoto("Subir foto",false),
+    h("div",{class:"row"},botonesFoto(),
       ctl?h("button",{onclick:()=>ctl.abort()},"Detener"):null),
     h("p",{class:"mut"},"La foto se envía a Claude para reconocerla y no se guarda. Puede equivocarse."),
     miniatura?h("img",{class:"mini",src:miniatura,alt:"Foto elegida"}):null,
