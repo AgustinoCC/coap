@@ -70,6 +70,7 @@ let recetas=[],despensa=[],db=null,col=null,sample=null;
 let estado="cargando",lento=false,aiMsg="",ctl=null,errorMsg="",delArm=false,assets=null,downloads=null,subiendo=false,respMsg="",impMsg="",otraMsg="",copiar="",maxFotos=0,fotos=false,fotoMsg="",miniatura="";
 
 const app=document.getElementById("app");
+const IA=()=>window.nombreIA?window.nombreIA():"Claude";
 function h(tag,attrs,...kids){
   const e=document.createElement(tag);
   for(const [k,v] of Object.entries(attrs||{})){
@@ -220,7 +221,7 @@ function vLista(){
     box,vRespaldo()];
 }
 function fotoDe(r,clase){
-  return r.foto?h("img",{class:clase,src:"/_blob/"+r.foto,alt:"Foto de "+r.nombre,loading:"lazy",onerror:e=>e.target.remove()}):null;
+  return r.foto?h("img",{class:clase,src:window.urlFoto?window.urlFoto(r.foto):"/_blob/"+r.foto,alt:"Foto de "+r.nombre,loading:"lazy",onerror:e=>e.target.remove()}):null;
 }
 function tarjeta(r,extra){
   const vs=versiones(r),conFoto=[...vs].reverse().find(v=>v.foto);
@@ -307,7 +308,7 @@ function vOtra(){
   const enlace=(t,u)=>h("a",{class:"chip",href:u,target:"_blank",rel:"noopener"},t);
   return [h("button",{onclick:()=>go("cocino")},"← Volver"),
     h("h1",{style:"margin-top:16px"},"Usar otra IA"),
-    h("p",{class:"mut"},"No gasta tu cuota de Claude: copias una pregunta, la llevas a otra IA y traes su respuesta."),
+    h("p",{class:"mut"},"No gasta la cuota de la IA de la app: copias una pregunta, la llevas a otra IA y traes su respuesta."),
     h("h2",{},"1. Copia la pregunta"),
     h("label",{for:"extra2"},"¿Qué quieres cocinar? (para pedir ideas)"),
     h("input",{id:"extra2",value:st.extra,placeholder:"pizza, algo rápido",oninput:e=>st.extra=e.target.value}),
@@ -349,7 +350,8 @@ async function importar(origen){
     }
     impMsg="No encontré una receta. Si es una foto, que se lea bien y esté completa.";
   }catch(e){
-    if(e.code==="not_granted"||e.code==="sampling_disabled")impMsg="No hay permiso para usar Claude en esta página.";
+    if(e.mensaje)impMsg=e.mensaje;
+    else if(e.code==="not_granted"||e.code==="sampling_disabled")impMsg="No hay permiso para usar Claude en esta página.";
     else if(e.code==="rate_limited")impMsg="Llegaste al límite de uso de Claude. Puedes seguir con «Usar otra IA».";
     else if(e.code==="image_rejected")impMsg="No pude leer esa foto. Prueba con otra en JPG o PNG.";
     else if(e.code!=="cancelled")impMsg="No se pudo importar. Inténtalo de nuevo.";
@@ -646,7 +648,7 @@ function vCocino(){
       h("div",{class:"row",style:"margin-top:8px"},
         h("button",{id:"pedir",class:"pri",disabled:!!ctl||!(despensa.length||st.extra.trim()),onclick:()=>pedirIdeas(false)},ctl?"Pensando…":"Sugerir recetas"),
         ctl?h("button",{onclick:()=>ctl.abort()},"Detener"):null),
-      h("p",{class:"mut"},"Usa tu cuenta de Claude y puede tardar hasta un minuto. Revisa tiempos y cantidades antes de cocinar.")
+      h("p",{class:"mut"},"Usa tu cuenta de "+IA()+" y puede tardar hasta un minuto. Revisa tiempos y cantidades antes de cocinar.")
     ]:h("p",{class:"mut"},"La IA no está disponible en esta vista."),
     h("p",{},h("button",{onclick:()=>go("otra")},"Usar otra IA")),
     st.sug.map(vSug),
@@ -714,7 +716,8 @@ async function analizar(file){
     if(d&&d.receta&&d.plato){st.plato=String(d.plato);st.deFoto=limpiar(d.receta,"f"+Date.now().toString(36));st.deFoto.abierta=true}
     else fotoMsg="No reconocí comida en la foto. Prueba con otra, de cerca y con buena luz.";
   }catch(err){
-    if(err.code==="not_granted"||err.code==="sampling_disabled")fotoMsg="No hay permiso para usar Claude en esta página.";
+    if(err.mensaje)fotoMsg=err.mensaje;
+    else if(err.code==="not_granted"||err.code==="sampling_disabled")fotoMsg="No hay permiso para usar Claude en esta página.";
     else if(err.code==="rate_limited")fotoMsg="Llegaste al límite de uso de Claude. Puedes seguir con «Usar otra IA».";
     else if(err.code==="image_rejected")fotoMsg="No pude leer esa foto. Prueba con otra en JPG o PNG.";
     else if(err.code==="images_unavailable")fotoMsg="En esta vista no se pueden enviar fotos.";
@@ -732,7 +735,7 @@ function vFoto(){
   return [h("h2",{},"Reconocer un plato"),
     h("div",{class:"row"},botonesFoto(),
       ctl?h("button",{onclick:()=>ctl.abort()},"Detener"):null),
-    h("p",{class:"mut"},"La foto se envía a Claude para reconocerla y no se guarda. Puede equivocarse."),
+    h("p",{class:"mut"},"La foto se envía a "+IA()+" para reconocerla y no se guarda. Puede equivocarse."),
     miniatura?h("img",{class:"mini",src:miniatura,alt:"Foto elegida"}):null,
     fotoMsg?h("div",{class:"note"},fotoMsg):null,
     st.deFoto?[h("p",{},"Parece: ",h("strong",{},st.plato)),vSug(st.deFoto),
@@ -759,7 +762,8 @@ async function pedirIdeas(mas){
     if(nuevas.length)st.sug=mas?st.sug.concat(nuevas):nuevas;
     if(!nuevas.length)aiMsg="No llegaron recetas. Inténtalo de nuevo.";
   }catch(e){
-    if(e.code==="not_granted"||e.code==="sampling_disabled"){sample=null;aiMsg="No hay permiso para usar Claude en esta página.";}
+    if(e.mensaje)aiMsg=e.mensaje;
+    else if(e.code==="not_granted"||e.code==="sampling_disabled"){sample=null;aiMsg="No hay permiso para usar Claude en esta página.";}
     else if(e.code==="rate_limited")aiMsg="Llegaste al límite de uso de Claude. Puedes seguir con «Usar otra IA».";
     else if(e.code!=="cancelled")aiMsg="No se pudieron generar ideas. Inténtalo de nuevo.";
   }
