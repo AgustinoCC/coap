@@ -221,10 +221,10 @@ function vCocino(){
       h("p",{class:"mut"},despensa.length?"Ninguna de tus recetas calza todavía.":"Agrega ingredientes para ver qué puedes preparar."),
     h("h2",{},"Ideas nuevas con IA"),
     sample?[
-      h("label",{for:"extra"},"Algún deseo (opcional)"),
-      h("input",{id:"extra",placeholder:"algo rápido, sin horno, para 2",value:st.extra,oninput:e=>st.extra=e.target.value}),
+      h("label",{for:"extra"},"¿Qué quieres cocinar? (opcional)"),
+      h("input",{id:"extra",placeholder:"pizza, algo rápido, sin horno",value:st.extra,oninput:e=>{st.extra=e.target.value;const b=document.getElementById("pedir");b.disabled=!!ctl||!(despensa.length||st.extra.trim())}}),
       h("div",{class:"row",style:"margin-top:8px"},
-        h("button",{class:"pri",disabled:!!ctl||!despensa.length,onclick:pedirIdeas},ctl?"Pensando…":"Sugerir recetas"),
+        h("button",{id:"pedir",class:"pri",disabled:!!ctl||!(despensa.length||st.extra.trim()),onclick:pedirIdeas},ctl?"Pensando…":"Sugerir recetas"),
         ctl?h("button",{onclick:()=>ctl.abort()},"Detener"):null),
       h("p",{class:"mut"},"Usa tu cuenta de Claude y puede tardar hasta un minuto. Revisa tiempos y cantidades antes de cocinar.")
     ]:h("p",{class:"mut"},"La IA no está disponible en esta vista."),
@@ -248,9 +248,11 @@ function vSug(s){
 }
 async function pedirIdeas(){
   ctl=new AbortController();aiMsg="";render();
-  const prompt="Eres un cocinero práctico. Propón 3 recetas caseras en español usando principalmente estos ingredientes: "+despensa.join(", ")+
-    ". También hay sal, agua, pimienta y aceite. Puedes incluir como máximo 2 ingredientes que no estén en la lista y anótalos en \"falta\"."+
-    (st.extra.trim()?" Preferencia: "+st.extra.trim()+".":"")+
+  const deseo=st.extra.trim(),tienes=despensa.join(", ")||"nada anotado";
+  const prompt="Eres un cocinero práctico. Responde en español con 3 recetas caseras."+
+    (deseo?" La persona pide: «"+deseo+"». Si nombra un plato, las 3 recetas deben ser ese plato (versiones distintas), preparado desde cero; no propongas otros platos ni recetas para aprovechar el plato ya hecho. Si es una preferencia, respétala."+
+        " Ingredientes que tiene: "+tienes+", además de sal, agua, pimienta y aceite. Úsalos cuando sirvan y anota en \"falta\" todos los demás que la receta necesite."
+      :" Usa principalmente estos ingredientes: "+tienes+". También hay sal, agua, pimienta y aceite. Puedes incluir como máximo 2 ingredientes que no estén en la lista y anótalos en \"falta\". Si algo de la lista es el nombre de un plato, propón recetas para prepararlo desde cero.")+
     " Responde solo con JSON: {\"recetas\":[{\"nombre\":\"\",\"porciones\":2,\"minutos\":30,\"ingredientes\":[{\"cant\":\"1\",\"unidad\":\"taza\",\"nombre\":\"arroz\"}],\"pasos\":[\"\"],\"falta\":[\"\"]}]}."+
     " Usa como unidad solo: "+UNITS.filter(Boolean).join(", ")+", o vacío.";
   try{
