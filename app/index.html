@@ -64,7 +64,7 @@ const UNITS=["","g","kg","ml","l","taza","vaso","cda","cdta","unidad","pizca"];
 const DENS={"Harina":125,"Azúcar":200,"Azúcar flor":120,"Azúcar rubia":220,"Arroz crudo":185,"Avena":90,"Cacao en polvo":85,"Mantequilla":227,"Aceite":218,"Leche":245,"Agua":240,"Miel":340,"Queso rallado":100,"Pan rallado":108};
 const BASICOS=["sal","agua","pimienta","aceite"];
 
-let st={view:"lista",sel:null,draft:null,q:"",filtro:"",cocina:null,texto:"",registro:null,porc:null,extra:"",sug:[],plato:"",deFoto:null,ver:{},conv:{ing:"Harina",cant:"1",u:"taza"}};
+let st={view:"lista",sel:null,draft:null,q:"",filtro:"",vsel:null,cocina:null,texto:"",registro:null,porc:null,extra:"",sug:[],plato:"",deFoto:null,ver:{},conv:{ing:"Harina",cant:"1",u:"taza"}};
 let recetas=[],despensa=[],db=null,col=null,sample=null;
 let estado="cargando",lento=false,aiMsg="",ctl=null,errorMsg="",delArm=false,assets=null,downloads=null,subiendo=false,respMsg="",impMsg="",maxFotos=0,fotos=false,fotoMsg="",miniatura="";
 
@@ -157,11 +157,30 @@ function go(view,extra){
 }
 
 /* ---------- datos ---------- */
+/* ---------- versiones ---------- */
+// La primera versión vive en los campos de la receta; las demás, en r.versiones
+const PROPIOS=["numV","titulo","porciones","minutos","ingredientes","pasos","notas","foto"];
+const propios=v=>({numV:Math.max(1,Math.round(+v.numV)||1),titulo:String(v.titulo||"").slice(0,60),porciones:String(v.porciones||""),minutos:String(v.minutos||""),
+  ingredientes:(Array.isArray(v.ingredientes)?v.ingredientes:[]).filter(i=>String(i?.nombre||"").trim())
+    .map(i=>({cant:String(i.cant||"").trim(),unidad:String(i.unidad||""),nombre:String(i.nombre).trim()})),
+  pasos:String(v.pasos||""),notas:String(v.notas||""),foto:String(v.foto||"")});
+const versiones=r=>[r,...(Array.isArray(r.versiones)?r.versiones:[])].map(propios).sort((a,b)=>a.numV-b.numV);
+const version=(r,n)=>{const l=versiones(r);return l.find(v=>v.numV===n)||l[l.length-1]};
+const conVersion=(r,n)=>({...r,...version(r,n)});
+const etiquetaV=v=>"V"+v.numV+(v.titulo?" · "+v.titulo:"");
+const siguienteNum=r=>Math.max(0,...versiones(r).map(v=>v.numV),...(r.historial||[]).map(x=>x.version||1))+1;
+const armar=(comun,lista)=>{const [primera,...resto]=lista.map(propios).sort((a,b)=>a.numV-b.numV);return {tipo:"receta",...comun,...primera,versiones:resto}};
+const comunes=r=>({nombre:String(r.nombre||"").trim(),categoria:r.categoria||"",etiquetas:r.etiquetas||"",fav:!!r.fav,historial:limpiarHist(r.historial)});
+
 async function guardarReceta(r){
   const id=r.id||("r"+Date.now().toString(36)+Math.random().toString(36).slice(2,6));
-  const doc={tipo:"receta",nombre:r.nombre.trim(),porciones:String(r.porciones||""),minutos:String(r.minutos||""),etiquetas:r.etiquetas||"",
-    ingredientes:r.ingredientes.filter(i=>i.nombre.trim()).map(i=>({cant:String(i.cant||"").trim(),unidad:i.unidad||"",nombre:i.nombre.trim()})),
-    pasos:r.pasos||"",notas:r.notas||"",categoria:r.categoria||"",fav:!!r.fav,foto:r.foto||"",historial:limpiarHist(r.historial)};
+  const actual=recetas.find(x=>x.id===id);
+  let doc;
+  if(actual){ // editar o agregar una versión: lo demás se conserva tal como está guardado
+    const v=propios(r),lista=versiones(actual),k=lista.findIndex(x=>x.numV===v.numV);
+    if(k>=0)lista[k]={...v,foto:lista[k].foto};else lista.push(v);
+    doc=armar({...comunes(actual),nombre:r.nombre.trim(),categoria:r.categoria||"",etiquetas:r.etiquetas||""},lista);
+  }else doc=armar(comunes(r),[r,...(Array.isArray(r.versiones)?r.versiones:[])]);
   await col.doc(id).set(doc);
   return id;
 }
@@ -183,7 +202,7 @@ function vLista(){
   const pintar=()=>{
     const q=norm(st.q);
     const ver=recetas.filter(r=>(!st.filtro||(st.filtro==="fav"?r.fav:r.categoria===st.filtro))&&
-      (!q||norm([r.nombre,r.etiquetas,r.categoria,...(r.ingredientes||[]).map(i=>i.nombre)].join(" ")).includes(q)))
+      (!q||norm([r.nombre,r.etiquetas,r.categoria,...versiones(r).flatMap(v=>[v.titulo,...v.ingredientes.map(i=>i.nombre)])].join(" ")).includes(q)))
       .sort((a,b)=>!!b.fav-!!a.fav);
     box.replaceChildren(...ver.map(r=>tarjeta(r)));
     if(!ver.length&&estado==="ok")box.append(h("p",{class:"mut"},recetas.length?"No hay recetas con ese filtro o búsqueda.":"Aún no tienes recetas. Agrega la primera o pide ideas en «¿Qué cocino?»."));
@@ -203,10 +222,12 @@ function fotoDe(r,clase){
   return r.foto?h("img",{class:clase,src:"/_blob/"+r.foto,alt:"Foto de "+r.nombre,loading:"lazy",onerror:e=>e.target.remove()}):null;
 }
 function tarjeta(r,extra){
-  return h("button",{class:"card",onclick:()=>go("ver",{sel:r.id,porc:null})},
-    fotoDe(r,"miniR"),
+  const vs=versiones(r),conFoto=[...vs].reverse().find(v=>v.foto);
+  return h("button",{class:"card",onclick:()=>go("ver",{sel:r.id,porc:null,vsel:null})},
+    conFoto?fotoDe({nombre:r.nombre,foto:conFoto.foto},"miniR"):null,
     h("strong",{},(r.fav?"★ ":"")+r.nombre),
     h("div",{class:"mut"},[r.categoria,r.minutos&&r.minutos+" min",r.porciones&&r.porciones+" porciones",r.etiquetas].filter(Boolean).join(" · ")),
+    vs.length>1?h("div",{class:"mut"},vs.length+" versiones"):null,
     r.historial?.length?h("div",{class:"mut"},resumen(r.historial)):null,
     typeof extra==="string"?h("div",{class:"mut"},extra):null);
 }
@@ -214,7 +235,7 @@ function tarjeta(r,extra){
 /* ---------- historial ---------- */
 const hoy=()=>new Date().toLocaleDateString("sv-SE"); // AAAA-MM-DD en hora local
 const limpiarHist=v=>(Array.isArray(v)?v:[]).filter(x=>x&&/^\d{4}-\d\d-\d\d$/.test(x.fecha)).slice(-100)
-  .map(x=>({fecha:x.fecha,estrellas:Math.min(5,Math.max(0,Math.round(+x.estrellas)||0)),nota:String(x.nota||"").slice(0,500)}));
+  .map(x=>({fecha:x.fecha,estrellas:Math.min(5,Math.max(0,Math.round(+x.estrellas)||0)),nota:String(x.nota||"").slice(0,500),version:Math.max(1,Math.round(+x.version)||1)}));
 const estrellas=n=>"⭐".repeat(n);
 function resumen(hist){
   const con=hist.filter(x=>x.estrellas);
@@ -224,7 +245,8 @@ async function guardarHistorial(id,historial){
   try{await col.doc(id).update({historial});return true}
   catch(_){errorMsg="No se pudo guardar el historial.";render();return false}
 }
-function vHistorial(r){
+function vHistorial(r,v){
+  const nombreV=n=>{const x=versiones(r).find(y=>y.numV===n);return x?etiquetaV(x):"V"+n+" (eliminada)"};
   const hist=r.historial||[],g=st.registro&&st.registro.id===r.id?st.registro:null;
   return [h("h2",{id:"historial"},"Historial"),
     hist.length?h("div",{class:"mut"},resumen(hist)):h("p",{class:"mut"},"Todavía no la marcas como cocinada."),
@@ -238,7 +260,7 @@ function vHistorial(r){
       h("div",{class:"row",style:"margin-top:12px"},
         h("button",{class:"pri",onclick:async e=>{
           e.target.disabled=true;
-          const nuevo=limpiarHist([...hist,{...g,fecha:g.fecha||hoy()}]).sort((a,b)=>a.fecha.localeCompare(b.fecha));
+          const nuevo=limpiarHist([...hist,{...g,fecha:g.fecha||hoy(),version:v.numV}]).sort((a,b)=>a.fecha.localeCompare(b.fecha));
           st.registro=null;
           if(!await guardarHistorial(r.id,nuevo))st.registro=g;
           render();
@@ -246,7 +268,7 @@ function vHistorial(r){
         h("button",{onclick:()=>{st.registro=null;render()}},"Cancelar")))
     :h("button",{onclick:()=>{st.registro={id:r.id,fecha:hoy(),estrellas:0,nota:""};render()}},"✓ La cociné"),
     [...hist].reverse().map((x,n)=>h("div",{class:"note"},
-      h("div",{},x.fecha.split("-").reverse().join("-")+" "+estrellas(x.estrellas)),
+      h("div",{},x.fecha.split("-").reverse().join("-")+" · "+nombreV(x.version||1)+" "+estrellas(x.estrellas)),
       x.nota?h("div",{},x.nota):null,
       h("button",{class:"chip",onclick:e=>{
         if(!e.target.dataset.seguro){e.target.dataset.seguro="1";e.target.textContent="Toca otra vez para borrar";return}
@@ -317,34 +339,39 @@ function achicar(file){
     img.src=url;
   });
 }
-async function ponerFoto(id,file){
+async function cambiarFoto(id,n,foto){
+  const r=recetas.find(x=>x.id===id),lista=versiones(r),v=lista.find(x=>x.numV===n),antes=v.foto;
+  v.foto=foto;
+  await col.doc(id).set(armar(comunes(r),lista));
+  if(antes&&assets)assets.delete(antes).catch(()=>{});
+}
+async function ponerFoto(id,n,file){
   if(!file||subiendo)return;
   subiendo=true;errorMsg="";render();
   try{
-    const antes=recetas.find(r=>r.id===id)?.foto;
     const nueva=await assets.upload(await achicar(file));
-    await col.doc(id).update({foto:nueva.id});
-    if(antes)assets.delete(antes).catch(()=>{});
+    await cambiarFoto(id,n,nueva.id);
   }catch(_){errorMsg="No se pudo guardar la foto. Inténtalo de nuevo.";}
   subiendo=false;render();
 }
 async function quitarFoto(r){
-  try{await col.doc(r.id).update({foto:""});if(assets)assets.delete(r.foto).catch(()=>{});}
+  try{await cambiarFoto(r.id,r.numV,"")}
   catch(_){errorMsg="No se pudo quitar la foto.";render()}
 }
 function controlesFoto(r){
   if(!assets)return null;
-  const input=h("input",{type:"file",accept:"image/*",hidden:true,onchange:e=>{const f=e.target.files[0];e.target.value="";ponerFoto(r.id,f)}});
+  const input=h("input",{type:"file",accept:"image/*",hidden:true,onchange:e=>{const f=e.target.files[0];e.target.value="";ponerFoto(r.id,r.numV,f)}});
   return h("div",{class:"row",style:"margin:8px 0"},
     subiendo?h("span",{class:"mut"},"Guardando foto…"):[
-      h("button",{onclick:()=>abrirCamara(f=>ponerFoto(r.id,f))},r.foto?"Sacar otra foto":"Sacar foto del plato"),
+      h("button",{onclick:()=>abrirCamara(f=>ponerFoto(r.id,r.numV,f))},r.foto?"Sacar otra foto":"Sacar foto del plato"),
       h("button",{onclick:()=>input.click()},"Subir foto"),
       r.foto?h("button",{onclick:()=>quitarFoto(r)},"Quitar"):null],input);
 }
 
 /* ---------- respaldo ---------- */
-const comoTexto=r=>[r.nombre.toUpperCase(),[r.categoria,r.minutos&&r.minutos+" min",r.porciones&&r.porciones+" porciones"].filter(Boolean).join(" · "),
-  "","Ingredientes:",...(r.ingredientes||[]).map(i=>"- "+textoIng(i,1)),"","Preparación:",r.pasos||"",r.notas?"\nNotas: "+r.notas:""].join("\n");
+const comoTexto=r=>[r.nombre.toUpperCase(),r.categoria||"",...versiones(r).map(v=>["",versiones(r).length>1?"== "+etiquetaV(v)+" ==":"",
+  [v.minutos&&v.minutos+" min",v.porciones&&v.porciones+" porciones"].filter(Boolean).join(" · "),
+  "Ingredientes:",...v.ingredientes.map(i=>"- "+textoIng(i,1)),"","Preparación:",v.pasos,v.notas?"\nNotas: "+v.notas:""].join("\n"))].join("\n");
 async function descargar(tipo){
   const fecha=new Date().toISOString().slice(0,10);
   const data=tipo==="txt"?recetas.map(comoTexto).join("\n\n----------\n\n"):JSON.stringify({app:"mi-cocina",version:1,recetas,despensa},null,1);
@@ -361,9 +388,10 @@ async function restaurar(e){
     if(d.app!=="mi-cocina"||!Array.isArray(d.recetas))throw 0;
     for(const r of d.recetas){
       if(!r||typeof r.nombre!=="string"||!Array.isArray(r.ingredientes))continue;
+      const extra=(Array.isArray(r.versiones)?r.versiones:[]).filter(v=>v&&typeof v==="object");
       const id=/^r[a-z0-9]+$/.test(r.id)?r.id:null;
       if(id&&recetas.some(x=>x.id===id))continue; // nunca pisa lo que ya está
-      await guardarReceta({...r,id,ingredientes:r.ingredientes.map(i=>({...i,nombre:String(i?.nombre||"")}))});n++;
+      await guardarReceta({...r,id,versiones:extra});n++;
     }
     respMsg=n?(n===1?"Se recuperó 1 receta.":"Se recuperaron "+n+" recetas."):"No había recetas nuevas en el archivo.";
   }catch(_){respMsg=n?"Se recuperaron "+n+" recetas, pero falló el resto.":"Ese archivo no es un respaldo de Mi cocina.";}
@@ -405,14 +433,15 @@ function correr(){
   tic=setInterval(()=>{if(!quedan()){pararTic();reloj.fin=0;reloj.resto=0;sonar();pintarCocina()}else pintarReloj()},250);
 }
 async function pantallaEncendida(){try{pantalla=await navigator.wakeLock?.request("screen")}catch(_){}}
-function abrirCocina(r,porc){st.cocina={id:r.id,paso:0,porc};pantallaEncendida();pintarCocina()}
+function abrirCocina(r,porc){st.cocina={id:r.id,v:r.numV,paso:0,porc};pantallaEncendida();pintarCocina()}
 function cerrarCocina(){
   st.cocina=null;pararTic();reloj={fin:0,resto:0,total:0};
   capaCocina?.remove();capaCocina=null;pantalla?.release().catch(()=>{});pantalla=null;
 }
 function pintarCocina(){
   const c=st.cocina;if(!c)return;
-  const r=recetas.find(x=>x.id===c.id);if(!r)return;
+  const base=recetas.find(x=>x.id===c.id);if(!base)return;
+  const r=conVersion(base,c.v);
   const pasos=pasosDe(r);if(!pasos.length)return cerrarCocina();
   c.paso=Math.min(c.paso,pasos.length-1);
   const texto=pasos[c.paso],f=c.porc/(num(r.porciones)||1);
@@ -451,13 +480,18 @@ function pintarCocina(){
 document.addEventListener("visibilitychange",()=>{if(st.cocina&&!document.hidden)pantallaEncendida()});
 
 function vVer(){
-  const r=recetas.find(x=>x.id===st.sel);
-  if(!r)return [h("p",{},estado==="cargando"?"Cargando…":"Esta receta ya no existe."),h("button",{onclick:()=>go("lista")},"Volver")];
+  const receta=recetas.find(x=>x.id===st.sel);
+  if(!receta)return [h("p",{},estado==="cargando"?"Cargando…":"Esta receta ya no existe."),h("button",{onclick:()=>go("lista")},"Volver")];
+  const lista=versiones(receta),r=conVersion(receta,st.vsel);
   const base=num(r.porciones)||1;
   const p=st.porc||base,f=p/base;
+  const editar=draft=>go("editar",{draft:JSON.parse(JSON.stringify(draft))});
   return [
     h("button",{onclick:()=>go("lista")},"← Recetas"),
     h("h1",{style:"margin-top:16px"},r.nombre),
+    h("div",{class:"row",role:"group","aria-label":"Versiones"},
+      lista.map(v=>h("button",{class:"chip filtro","aria-pressed":String(v.numV===r.numV),onclick:()=>{st.vsel=v.numV;st.porc=null;st.registro=null;delArm=false;render()}},etiquetaV(v))),
+      h("button",{class:"chip",onclick:()=>editar({...r,numV:siguienteNum(receta),titulo:"",foto:"",versiones:[],nuevaV:true})},"+ Nueva versión")),
     h("div",{class:"mut"},[r.categoria,r.minutos&&r.minutos+" min",r.etiquetas].filter(Boolean).join(" · ")),
     fotoDe(r,"fotoR"),
     controlesFoto(r),
@@ -471,17 +505,25 @@ function vVer(){
       h("strong",{},fmt(p)+(p===1?" porción":" porciones")),
       h("button",{"aria-label":"Más porciones",onclick:()=>{st.porc=p+1;render()}},"+")),
     h("h2",{},"Ingredientes"),
-    h("ul",{},(r.ingredientes||[]).map((i,n)=>filaIng(i,f,r.id+":"+n))),
+    h("ul",{},(r.ingredientes||[]).map((i,n)=>filaIng(i,f,r.id+":"+r.numV+":"+n))),
     r.pasos?[h("h2",{},"Preparación"),h("div",{class:"pre"},r.pasos)]:null,
     r.notas?[h("h2",{},"Mis notas"),h("div",{class:"note pre"},r.notas)]:null,
-    vHistorial(r),
+    vHistorial(receta,r),
     h("div",{class:"row",style:"margin-top:24px"},
-      h("button",{class:"pri",onclick:()=>go("editar",{draft:JSON.parse(JSON.stringify(r))})},"Editar"),
+      h("button",{class:"pri",onclick:()=>editar({...r,versiones:[]})},"Editar"),
+      lista.length>1?h("button",{onclick:async e=>{
+        if(!e.target.dataset.seguro){e.target.dataset.seguro="1";e.target.textContent="Toca otra vez para borrar V"+r.numV;return}
+        try{
+          await col.doc(r.id).set(armar(comunes(receta),lista.filter(v=>v.numV!==r.numV)));
+          if(r.foto&&assets)assets.delete(r.foto).catch(()=>{});
+          go("ver",{vsel:null,porc:null});
+        }catch(_){errorMsg="No se pudo borrar la versión.";render()}
+      }},"Borrar esta versión"):null,
       h("button",{onclick:async e=>{
-        if(!delArm){delArm=true;e.target.textContent="Toca otra vez para eliminar";return}
-        try{await col.doc(r.id).delete();if(r.foto&&assets)assets.delete(r.foto).catch(()=>{});go("lista")}
+        if(!delArm){delArm=true;e.target.textContent="Toca otra vez para eliminar todo";return}
+        try{await col.doc(r.id).delete();if(assets)lista.forEach(v=>v.foto&&assets.delete(v.foto).catch(()=>{}));go("lista")}
         catch(_){errorMsg="No se pudo eliminar.";render()}
-      }},"Eliminar"))
+      }},"Eliminar receta"))
   ];
 }
 
@@ -496,7 +538,9 @@ function vEditar(){
     h("input",{"aria-label":"Ingrediente",placeholder:"Ingrediente",value:i.nombre,oninput:e=>i.nombre=e.target.value}),
     h("button",{"aria-label":"Quitar ingrediente",onclick:()=>{d.ingredientes.splice(n,1);render()}},"×")));
   return [
-    h("h1",{},d.id?"Editar receta":"Nueva receta"),
+    h("h1",{},d.nuevaV?"Nueva versión (V"+d.numV+")":d.id?"Editar receta":"Nueva receta"),
+    d.nuevaV?h("p",{class:"mut"},"Parte como copia de la que estabas viendo. Cambia solo lo distinto."):null,
+    d.id?campo("titulo","Nombre de esta versión (ej: con carne)"):null,
     campo("nombre","Nombre"),
     h("label",{for:"f-cat"},"Categoría"),
     h("select",{id:"f-cat",value:d.categoria||"",onchange:e=>d.categoria=e.target.value},["",...CATS].map(c=>h("option",{value:c},c||"Sin categoría"))),
@@ -512,7 +556,7 @@ function vEditar(){
         if(!d.nombre.trim()){errorMsg="Ponle un nombre a la receta.";render();return}
         if(!col){errorMsg="Todavía no se puede guardar.";render();return}
         e.target.disabled=true;e.target.textContent="Guardando…";
-        try{const id=await guardarReceta(d);st.draft=null;go("ver",{sel:id,porc:null})}
+        try{const id=await guardarReceta(d);st.draft=null;go("ver",{sel:id,porc:null,vsel:d.numV||1})}
         catch(_){errorMsg="No se pudo guardar. Revisa tu conexión e inténtalo de nuevo.";render()}
       }},"Guardar"),
       h("button",{onclick:()=>{st.draft=null;go(d.id?"ver":"lista")}},"Cancelar"))
@@ -528,8 +572,11 @@ function vCocino(){
     i.value="";render();document.getElementById("add").focus();guardarDespensa();
   };
   const todo=[...despensa,...BASICOS];
-  const posibles=despensa.length?recetas.map(r=>({r,falta:(r.ingredientes||[]).filter(i=>!tengo(i.nombre,todo)).map(i=>i.nombre),n:(r.ingredientes||[]).length}))
-    .filter(x=>x.n&&x.falta.length<=2&&x.falta.length<x.n).sort((a,b)=>a.falta.length-b.falta.length):[];
+  const posibles=despensa.length?recetas.map(r=>{
+      const op=versiones(r).map(v=>({r,v,falta:v.ingredientes.filter(i=>!tengo(i.nombre,todo)).map(i=>i.nombre),n:v.ingredientes.length}))
+        .filter(x=>x.n&&x.falta.length<=2&&x.falta.length<x.n).sort((a,b)=>a.falta.length-b.falta.length);
+      return op[0];
+    }).filter(Boolean).sort((a,b)=>a.falta.length-b.falta.length):[];
   return [
     h("h1",{},"¿Qué cocino?"),
     h("label",{for:"add"},"Ingredientes que tienes (puedes separar con comas)"),
@@ -539,7 +586,7 @@ function vCocino(){
     h("div",{style:"margin-top:8px"},despensa.map((x,n)=>h("button",{class:"chip","aria-label":"Quitar "+x,onclick:()=>{despensa.splice(n,1);render();guardarDespensa()}},x+" ×"))),
     h("p",{class:"mut"},"Se da por hecho que tienes sal, agua, pimienta y aceite."),
     h("h2",{},"De tus recetas"),
-    posibles.length?posibles.map(x=>tarjeta(x.r,x.falta.length?"Te falta: "+x.falta.join(", "):"Tienes todo")):
+    posibles.length?posibles.map(x=>tarjeta(x.r,(versiones(x.r).length>1?etiquetaV(x.v)+": ":"")+(x.falta.length?"Te falta: "+x.falta.join(", "):"Tienes todo"))):
       h("p",{class:"mut"},despensa.length?"Ninguna de tus recetas calza todavía.":"Agrega ingredientes para ver qué puedes preparar."),
     vFoto(),
     h("h2",{},"Ideas nuevas con IA"),
