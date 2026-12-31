@@ -31,6 +31,7 @@ li::marker{color:#b38f00}
 .chip{display:inline-block;background:var(--soft);border-radius:99px;padding:2px 10px;font-size:13px;margin:2px 4px 2px 0}
 button.chip{min-height:36px;border:0;padding:4px 12px}
 select.conv{width:auto;padding:4px 8px;font-size:14px;color:var(--mut)}
+img.mini{display:block;max-width:100%;max-height:220px;border-radius:12px;margin:8px 0}
 ul,ol{padding-left:22px;margin:8px 0}li{margin:4px 0}
 .note{background:var(--soft);border-radius:10px;padding:10px 12px;margin:10px 0;font-size:14px}
 .pre{white-space:pre-wrap}
@@ -49,9 +50,9 @@ const UNITS=["","g","kg","ml","l","taza","vaso","cda","cdta","unidad","pizca"];
 const DENS={"Harina":125,"Azúcar":200,"Azúcar flor":120,"Azúcar rubia":220,"Arroz crudo":185,"Avena":90,"Cacao en polvo":85,"Mantequilla":227,"Aceite":218,"Leche":245,"Agua":240,"Miel":340,"Queso rallado":100,"Pan rallado":108};
 const BASICOS=["sal","agua","pimienta","aceite"];
 
-let st={view:"lista",sel:null,draft:null,q:"",porc:null,extra:"",sug:[],ver:{},conv:{ing:"Harina",cant:"1",u:"taza"}};
+let st={view:"lista",sel:null,draft:null,q:"",porc:null,extra:"",sug:[],plato:"",deFoto:null,ver:{},conv:{ing:"Harina",cant:"1",u:"taza"}};
 let recetas=[],despensa=[],db=null,col=null,sample=null;
-let estado="cargando",lento=false,aiMsg="",ctl=null,errorMsg="",delArm=false;
+let estado="cargando",lento=false,aiMsg="",ctl=null,errorMsg="",delArm=false,fotos=false,fotoMsg="",miniatura="";
 
 const app=document.getElementById("app");
 function h(tag,attrs,...kids){
@@ -266,6 +267,7 @@ function vCocino(){
     h("h2",{},"De tus recetas"),
     posibles.length?posibles.map(x=>tarjeta(x.r,x.falta.length?"Te falta: "+x.falta.join(", "):"Tienes todo")):
       h("p",{class:"mut"},despensa.length?"Ninguna de tus recetas calza todavía.":"Agrega ingredientes para ver qué puedes preparar."),
+    vFoto(),
     h("h2",{},"Ideas nuevas con IA"),
     sample?[
       h("label",{for:"extra"},"¿Qué quieres cocinar? (opcional)"),
@@ -296,6 +298,51 @@ function vSug(s){
       catch(_){errorMsg="No se pudo guardar la receta.";render()}
     }},s.guardada?"Guardada en tus recetas":"Guardar en mis recetas"));
 }
+function limpiar(r,key){
+  return {key,nombre:String(r.nombre||"Receta"),porciones:String(r.porciones||""),minutos:String(r.minutos||""),
+    ingredientes:(Array.isArray(r.ingredientes)?r.ingredientes:[]).map(i=>({cant:String(i.cant??""),unidad:String(i.unidad||""),nombre:String(i.nombre||"")})),
+    pasos:(Array.isArray(r.pasos)?r.pasos:[r.pasos||""]).map((p,n)=>(n+1)+". "+p).join("\n"),
+    falta:(Array.isArray(r.falta)?r.falta:[]).filter(Boolean).map(String)};
+}
+const REGLA_UNIDAD=" Usa como unidad solo: "+UNITS.filter(Boolean).join(", ")+", o vacío. Lo que se cuenta por piezas (tomates, huevos, cebollas, aceitunas, dientes de ajo, etc.) va con unidad \"unidad\" y la cantidad de piezas; adapta la medida a cada ingrediente y preparación.";
+async function reconocer(e){
+  const file=e.target.files[0];e.target.value="";
+  if(!file||ctl)return;
+  if(miniatura)URL.revokeObjectURL(miniatura);
+  miniatura=URL.createObjectURL(file);
+  ctl=new AbortController();fotoMsg="";st.plato="";st.deFoto=null;render();
+  const prompt="La foto adjunta debería mostrar un plato o alimento. Identifícalo y escribe en español una receta casera para prepararlo."+
+    " Si no se ve comida, responde {\"plato\":\"\",\"receta\":null}."+
+    " Responde solo con JSON: {\"plato\":\"\",\"receta\":{\"nombre\":\"\",\"porciones\":2,\"minutos\":30,\"ingredientes\":[{\"cant\":\"200\",\"unidad\":\"g\",\"nombre\":\"fideos\"}],\"pasos\":[\"\"]}}."+REGLA_UNIDAD;
+  try{
+    const d=await sample.json(prompt,{images:file,signal:ctl.signal,cache:false});
+    if(d&&d.receta&&d.plato){st.plato=String(d.plato);st.deFoto=limpiar(d.receta,"f"+Date.now().toString(36));st.deFoto.abierta=true}
+    else fotoMsg="No reconocí comida en la foto. Prueba con otra, de cerca y con buena luz.";
+  }catch(err){
+    if(err.code==="not_granted"||err.code==="sampling_disabled")fotoMsg="No hay permiso para usar Claude en esta página.";
+    else if(err.code==="rate_limited")fotoMsg="Llegaste al límite de uso por ahora. Prueba más tarde.";
+    else if(err.code==="image_rejected")fotoMsg="No pude leer esa foto. Prueba con otra en JPG o PNG.";
+    else if(err.code==="images_unavailable")fotoMsg="En esta vista no se pueden enviar fotos.";
+    else if(err.code!=="cancelled")fotoMsg="No se pudo analizar la foto. Inténtalo de nuevo.";
+  }
+  ctl=null;render();
+}
+// Botón que abre la cámara o la galería
+function botonFoto(texto,camara){
+  const input=h("input",{type:"file",accept:"image/*",capture:camara?"environment":false,hidden:true,onchange:reconocer});
+  return [h("button",{class:camara?"pri":false,disabled:!!ctl,onclick:()=>input.click()},texto),input];
+}
+function vFoto(){
+  if(!sample||!fotos)return null;
+  return [h("h2",{},"Reconocer un plato"),
+    h("div",{class:"row"},botonFoto("Sacar foto",true),botonFoto("Subir foto",false),
+      ctl?h("button",{onclick:()=>ctl.abort()},"Detener"):null),
+    h("p",{class:"mut"},"La foto se envía a Claude para reconocerla y no se guarda. Puede equivocarse."),
+    miniatura?h("img",{class:"mini",src:miniatura,alt:"Foto elegida"}):null,
+    fotoMsg?h("div",{class:"note"},fotoMsg):null,
+    st.deFoto?[h("p",{},"Parece: ",h("strong",{},st.plato)),vSug(st.deFoto),
+      h("button",{disabled:!!ctl,onclick:()=>{st.extra=st.plato;pedirIdeas(false)}},"Ver otras versiones")]:null];
+}
 async function pedirIdeas(mas){
   ctl=new AbortController();aiMsg="";render();
   const deseo=st.extra.trim(),tienes=despensa.join(", ")||"nada anotado";
@@ -305,15 +352,12 @@ async function pedirIdeas(mas){
       :" Usa principalmente estos ingredientes: "+tienes+". También hay sal, agua, pimienta y aceite. Puedes incluir como máximo 2 ingredientes que no estén en la lista y anótalos en \"falta\". Si algo de la lista es el nombre de un plato, propón recetas para prepararlo desde cero.")+
     (mas?" Ya sugeriste estas, propón otras distintas: "+st.sug.map(x=>x.nombre).join("; ")+".":"")+
     " Responde solo con JSON: {\"recetas\":[{\"nombre\":\"\",\"porciones\":2,\"minutos\":30,\"ingredientes\":[{\"cant\":\"1\",\"unidad\":\"taza\",\"nombre\":\"arroz\"}],\"pasos\":[\"\"],\"falta\":[\"\"]}]}."+
-    " Usa como unidad solo: "+UNITS.filter(Boolean).join(", ")+", o vacío. Lo que se cuenta por piezas (tomates, huevos, cebollas, aceitunas, dientes de ajo, etc.) va con unidad \"unidad\" y la cantidad de piezas; adapta la medida a cada ingrediente y preparación.";
+    REGLA_UNIDAD;
   try{
     const d=await sample.json(prompt,{signal:ctl.signal,cache:false});
     const arr=Array.isArray(d&&d.recetas)?d.recetas:[];
     const lote=Date.now().toString(36);
-    const nuevas=arr.map((r,k)=>({key:lote+k,nombre:String(r.nombre||"Receta"),porciones:String(r.porciones||""),minutos:String(r.minutos||""),
-      ingredientes:(Array.isArray(r.ingredientes)?r.ingredientes:[]).map(i=>({cant:String(i.cant??""),unidad:String(i.unidad||""),nombre:String(i.nombre||"")})),
-      pasos:(Array.isArray(r.pasos)?r.pasos:[r.pasos||""]).map((p,n)=>(n+1)+". "+p).join("\n"),
-      falta:(Array.isArray(r.falta)?r.falta:[]).filter(Boolean).map(String)}));
+    const nuevas=arr.map((r,k)=>limpiar(r,lote+k));
     if(nuevas.length)st.sug=mas?st.sug.concat(nuevas):nuevas;
     if(!nuevas.length)aiMsg="No llegaron recetas. Inténtalo de nuevo.";
   }catch(e){
@@ -361,7 +405,7 @@ function refrescar(){
 
 async function conectar(){
   const use=n=>window.claude?.use?window.claude.use(n):Promise.resolve(null);
-  use("sample").then(s=>{sample=s;refrescar()});
+  use("sample").then(async s=>{sample=s;fotos=!!(await s?.limits?.().catch(()=>null))?.images;refrescar()});
   const [d,user]=await Promise.all([use("db"),use("user")]);
   const uid=user?await user.id():null;
   if(!d||!uid){estado="sindatos";render();return}
